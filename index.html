@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ball Drop: Air Resistance Simulator</title>
+<style>
+  :root {
+    --bg: #f6f7fb; --panel: #ffffff; --ink: #1d2433; --muted: #5d6577;
+    --line: #dfe3ec; --accent: #2f6fde; --good: #1f9d55;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 18px 24px 6px; }
+  h1 { margin: 0; font-size: 1.6rem; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; padding: 16px 24px 24px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .panel h2 { font-size: 1rem; margin: 0 0 10px; }
+  label { display: block; font-size: .9rem; margin: 12px 0 4px; font-weight: 600; }
+  select, input[type=range] { width: 100%; }
+  .row { display: flex; justify-content: space-between; font-size: .85rem; color: var(--muted); }
+  .balls { display: grid; gap: 6px; }
+  .ball-opt { display: flex; align-items: center; gap: 8px; font-size: .9rem; padding: 4px 6px; border-radius: 8px; cursor: pointer; }
+  .ball-opt:hover { background: #f0f3fa; }
+  .swatch { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 1px solid rgba(0,0,0,.2); }
+  .ball-opt small { color: var(--muted); margin-left: auto; }
+  .buttons { display: flex; gap: 8px; margin-top: 16px; }
+  button { flex: 1; padding: 10px; font-size: 1rem; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .toggle { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-weight: 600; font-size: .9rem; }
+  .stage { display: grid; grid-template-rows: auto auto; gap: 16px; }
+  .sim-wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 1100px) { .sim-wrap { grid-template-columns: 1fr; } }
+  canvas { width: 100%; display: block; background: #fff; border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  td.num { font-variant-numeric: tabular-nums; }
+  .landed { color: var(--good); font-weight: 600; }
+  .explain { font-size: .9rem; line-height: 1.5; color: var(--ink); }
+  .explain code { background: #eef1f7; padding: 1px 5px; border-radius: 4px; }
+  .questions li { margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ball Drop: How Air Resistance Works</h1>
+  <p>Drop different balls from the same height and watch how air pushes back on each one.</p>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Set up the experiment</h2>
+
+    <label>Balls to drop (pick up to 4)</label>
+    <div class="balls" id="ballList"></div>
+
+    <label for="height">Drop height</label>
+    <input type="range" id="height" min="5" max="200" step="5" value="50">
+    <div class="row"><span>5 m</span><span id="heightVal">50 m</span><span>200 m</span></div>
+
+    <label for="air">Where are we?</label>
+    <select id="air">
+      <option value="1.225">Earth, sea level (normal air)</option>
+      <option value="0.74">Denver, high mountains (thinner air)</option>
+      <option value="0.41">Top of Mount Everest (very thin air)</option>
+      <option value="0">Vacuum (no air at all)</option>
+    </select>
+
+    <div class="toggle">
+      <input type="checkbox" id="ghost" checked>
+      <label for="ghost" style="margin:0">Show "no air" ghost balls</label>
+    </div>
+
+    <label for="speed">Playback speed</label>
+    <input type="range" id="speed" min="0.25" max="2" step="0.25" value="1">
+    <div class="row"><span>slow-mo</span><span id="speedVal">1×</span><span>2×</span></div>
+
+    <div class="buttons">
+      <button class="primary" id="dropBtn">Drop!</button>
+      <button id="resetBtn">Reset</button>
+    </div>
+  </section>
+
+  <section class="stage">
+    <div class="sim-wrap">
+      <div class="panel">
+        <h2>The drop</h2>
+        <canvas id="sim" width="600" height="560"></canvas>
+      </div>
+      <div class="panel">
+        <h2>Speed vs. time</h2>
+        <canvas id="graph" width="600" height="560"></canvas>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Live data</h2>
+      <table>
+        <thead>
+          <tr><th>Ball</th><th>Mass</th><th>Diameter</th><th>Speed now</th><th>Air drag now</th><th>Terminal speed</th><th>Time to land</th></tr>
+        </thead>
+        <tbody id="dataRows"></tbody>
+      </table>
+    </div>
+
+    <div class="panel explain">
+      <h2>What's going on?</h2>
+      <p>Two forces act on a falling ball:</p>
+      <ul>
+        <li><b>Gravity (weight)</b> pulls down: <code>W = m × g</code>, with g = 9.8 m/s². A heavier ball has more weight.</li>
+        <li><b>Air resistance (drag)</b> pushes up: <code>F = ½ × ρ × C<sub>d</sub> × A × v²</code>. It grows as the ball speeds up, and it's bigger for balls with more <b>cross-sectional area (A)</b> and in <b>thicker air (ρ)</b>.</li>
+      </ul>
+      <p>As the ball speeds up, drag keeps growing until it equals the weight. Then the net force is zero, the ball stops accelerating, and it falls at a steady <b>terminal velocity</b>: <code>v<sub>t</sub> = √(2mg ÷ ρC<sub>d</sub>A)</code>. Heavy, compact balls (like a bowling ball) have a high terminal speed. Light balls with a lot of surface area (like a ping-pong or beach ball) hit terminal speed quickly and fall slowly.</p>
+      <p>Choose <b>Vacuum</b> and every ball lands at the same moment, just like Galileo predicted and the Apollo 15 astronauts showed with a hammer and a feather on the Moon.</p>
+      <h2>Questions to explore</h2>
+      <ol class="questions">
+        <li>The basketball and the bowling ball are about the same size. Why does the bowling ball win?</li>
+        <li>Drop a ping-pong ball and a golf ball. They're close in size, so what makes the difference?</li>
+        <li>Raise the height to 200 m. Which balls' speed graphs flatten out? What does a flat line mean?</li>
+        <li>Switch to Mount Everest. How does thinner air change terminal speed?</li>
+        <li>Switch to Vacuum. What happens to the speed graph lines, and why do they all match?</li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---------- Ball data (real-world approximate values) ----------
+// mass in kg, diameter in m, Cd = drag coefficient for a sphere (~0.47)
+const BALLS = [
+  { id: "bowling",   name: "Bowling ball",   mass: 6.35,   d: 0.218, cd: 0.47, color: "#3b3f8f" },
+  { id: "basketball",name: "Basketball",     mass: 0.62,   d: 0.239, cd: 0.47, color: "#e07a1f" },
+  { id: "soccer",    name: "Soccer ball",    mass: 0.43,   d: 0.22,  cd: 0.47, color: "#f2f2f2" },
+  { id: "baseball",  name: "Baseball",       mass: 0.145,  d: 0.074, cd: 0.47, color: "#f7f1e1" },
+  { id: "tennis",    name: "Tennis ball",    mass: 0.058,  d: 0.067, cd: 0.55, color: "#c8e03a" },
+  { id: "golf",      name: "Golf ball",      mass: 0.0459, d: 0.0427,cd: 0.47, color: "#ffffff" },
+  { id: "pingpong",  name: "Ping-pong ball", mass: 0.0027, d: 0.040, cd: 0.47, color: "#ff9f43" },
+  { id: "marble",    name: "Glass marble",   mass: 0.0055, d: 0.016, cd: 0.47, color: "#4fb3d9" },
+  { id: "beach",     name: "Beach ball",     mass: 0.10,   d: 0.40,  cd: 0.47, color: "#e84a5f" },
+];
+const G = 9.8;
+const MAX_SELECTED = 4;
+let selected = new Set(["bowling", "basketball", "tennis", "pingpong"]);
+
+// ---------- UI setup ----------
+const ballList = document.getElementById("ballList");
+BALLS.forEach(b => {
+  const lab = document.createElement("label");
+  lab.className = "ball-opt";
+  lab.style.margin = "0"; lab.style.fontWeight = "400";
+  lab.innerHTML = `<input type="checkbox" value="${b.id}" ${selected.has(b.id) ? "checked" : ""}>
+    <span class="swatch" style="background:${b.color}"></span>${b.name}
+    <small>${fmtMass(b.mass)}, ${(b.d*100).toFixed(1)} cm</small>`;
+  ballList.appendChild(lab);
+});
+ballList.addEventListener("change", e => {
+  const id = e.target.value;
+  if (e.target.checked) {
+    if (selected.size >= MAX_SELECTED) { e.target.checked = false; alertMax(); return; }
+    selected.add(id);
+  } else selected.delete(id);
+  reset();
+});
+function alertMax() {
+  const msg = document.createElement("div");
+  msg.textContent = `Pick up to ${MAX_SELECTED} balls at a time.`;
+  msg.style.cssText = "color:#c0392b;font-size:.85rem;margin-top:4px";
+  ballList.appendChild(msg); setTimeout(() => msg.remove(), 2000);
+}
+
+const heightEl = document.getElementById("height");
+const airEl = document.getElementById("air");
+const ghostEl = document.getElementById("ghost");
+const speedEl = document.getElementById("speed");
+heightEl.addEventListener("input", () => { document.getElementById("heightVal").textContent = heightEl.value + " m"; reset(); });
+airEl.addEventListener("change", reset);
+ghostEl.addEventListener("change", draw);
+speedEl.addEventListener("input", () => { document.getElementById("speedVal").textContent = speedEl.value + "×"; });
+document.getElementById("dropBtn").addEventListener("click", drop);
+document.getElementById("resetBtn").addEventListener("click", reset);
+
+function fmtMass(kg) { return kg >= 1 ? kg.toFixed(2) + " kg" : (kg*1000).toFixed(1) + " g"; }
+
+// ---------- Physics ----------
+function area(b) { return Math.PI * (b.d/2) ** 2; }
+function terminal(b, rho) { return rho === 0 ? Infinity : Math.sqrt(2*b.mass*G / (rho*b.cd*area(b))); }
+function dragForce(b, rho, v) { return 0.5 * rho * b.cd * area(b) * v * v; }
+
+let state = null, running = false, lastT = 0, simTime = 0;
+
+function makeState() {
+  const H = +heightEl.value, rho = +airEl.value;
+  return {
+    H, rho,
+    balls: BALLS.filter(b => selected.has(b.id)).map(b => ({
+      b, y: 0, v: 0, landed: false, tLand: null, history: [[0,0]],
+      ghostY: 0, ghostV: 0, ghostLanded: false,
+      vt: terminal(b, rho), landTimePredicted: predictLand(b, rho, H)
+    }))
+  };
+}
+// Predict landing time by integrating ahead (small steps)
+function predictLand(b, rho, H) {
+  let y = 0, v = 0, t = 0, dt = 0.001;
+  while (y < H && t < 120) {
+    const a = G - dragForce(b, rho, v) / b.mass;
+    v += a*dt; y += v*dt; t += dt;
+  }
+  return t;
+}
+
+function step(dt) {
+  simTime += dt;
+  const { H, rho } = state;
+  const sub = 20, h = dt / sub;
+  for (const s of state.balls) {
+    for (let i = 0; i < sub; i++) {
+      if (!s.landed) {
+        const a = G - dragForce(s.b, rho, s.v) / s.b.mass;
+        s.v += a*h; s.y += s.v*h;
+        if (s.y >= H) { s.y = H; s.landed = true; s.tLand = simTime - dt + (i+1)*h; }
+      }
+      if (!s.ghostLanded) {
+        s.ghostV += G*h; s.ghostY += s.ghostV*h;
+        if (s.ghostY >= H) { s.ghostY = H; s.ghostLanded = true; }
+      }
+    }
+    if (!s.landed || s.history[s.history.length-1][0] < s.tLand) s.history.push([Math.min(simTime, s.tLand ?? simTime), s.v]);
+  }
+  if (state.balls.every(s => s.landed && s.ghostLanded)) running = false;
+}
+
+function loop(t) {
+  if (!running) { draw(); return; }
+  const dt = Math.min(0.05, (t - lastT) / 1000) * +speedEl.value;
+  lastT = t;
+  step(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function drop() {
+  state = makeState(); simTime = 0;
+  if (state.balls.length === 0) return;
+  running = true; lastT = performance.now();
+  requestAnimationFrame(loop);
+}
+function reset() { running = false; state = makeState(); simTime = 0; draw(); }
+
+// ---------- Drawing ----------
+const sim = document.getElementById("sim"), sc = sim.getContext("2d");
+const graph = document.getElementById("graph"), gc = graph.getContext("2d");
+
+function draw() { drawSim(); drawGraph(); drawTable(); }
+
+function drawSim() {
+  const W = sim.width, Hc = sim.height;
+  sc.clearRect(0, 0, W, Hc);
+  const top = 30, bottom = Hc - 40, left = 60;
+  const { H } = state;
+  // sky
+  const grad = sc.createLinearGradient(0, top, 0, bottom);
+  grad.addColorStop(0, state.rho === 0 ? "#1b1f3a" : "#cfe6ff");
+  grad.addColorStop(1, state.rho === 0 ? "#2c3157" : "#eef6ff");
+  sc.fillStyle = grad; sc.fillRect(left, top, W - left - 10, bottom - top);
+  // ground
+  sc.fillStyle = state.rho === 0 ? "#888" : "#6aa84f";
+  sc.fillRect(left, bottom, W - left - 10, 14);
+  // height scale
+  sc.fillStyle = "#5d6577"; sc.font = "12px system-ui"; sc.textAlign = "right";
+  const ticks = 5;
+  for (let i = 0; i <= ticks; i++) {
+    const hm = H * i / ticks, y = top + (bottom - top) * i / ticks;
+    sc.fillText((H - hm).toFixed(0) + " m", left - 8, y + 4);
+    sc.strokeStyle = "rgba(0,0,0,.08)"; sc.beginPath(); sc.moveTo(left, y); sc.lineTo(W - 10, y); sc.stroke();
+  }
+  // balls
+  const n = state.balls.length, laneW = (W - left - 10) / Math.max(n, 1);
+  state.balls.forEach((s, i) => {
+    const cx = left + laneW * (i + 0.5);
+    // visual radius: scaled by real diameter but clamped so all are visible
+    const r = Math.max(5, Math.min(26, s.b.d * 110));
+    const toY = y => top + (bottom - top) * (y / H) - r;
+    if (ghostEl.checked && state.rho > 0) {
+      sc.globalAlpha = 0.25;
+      sc.fillStyle = s.b.color; sc.strokeStyle = "#333";
+      sc.beginPath(); sc.arc(cx + r + 6, Math.max(top + r, toY(s.ghostY)), r, 0, Math.PI*2); sc.fill(); sc.stroke();
+      sc.globalAlpha = 1;
+    }
+    const y = Math.max(top + r, toY(s.y));
+    sc.fillStyle = s.b.color; sc.strokeStyle = "#222"; sc.lineWidth = 1.5;
+    sc.beginPath(); sc.arc(cx, y, r, 0, Math.PI*2); sc.fill(); sc.stroke();
+    // force arrows
+    if (!s.landed && s.y > 0) {
+      const wt = s.b.mass * G, dr = dragForce(s.b, state.rho, s.v);
+      const scale = 40;
+      arrow(cx, y + r + 2, cx, y + r + 2 + scale, "#c0392b"); // weight (normalized)
+      const dl = scale * Math.min(dr / wt, 1.2);
+      if (dl > 2) arrow(cx, y - r - 2, cx, y - r - 2 - dl, "#2f6fde");
+    }
+    sc.fillStyle = "#1d2433"; sc.textAlign = "center"; sc.font = "bold 12px system-ui";
+    sc.fillText(s.b.name, cx, bottom + 30);
+  });
+  // legend
+  sc.textAlign = "left"; sc.font = "12px system-ui";
+  sc.fillStyle = "#c0392b"; sc.fillText("↓ weight", left + 6, top + 16);
+  sc.fillStyle = "#2f6fde"; sc.fillText("↑ air drag (relative to weight)", left + 70, top + 16);
+  if (ghostEl.checked && state.rho > 0) { sc.fillStyle = "#5d6577"; sc.fillText("faded = same ball with no air", left + 6, top + 32); }
+  sc.fillStyle = "#1d2433"; sc.textAlign = "right"; sc.font = "bold 13px system-ui";
+  sc.fillText("t = " + simTime.toFixed(2) + " s", W - 16, top + 16);
+}
+
+function arrow(x1, y1, x2, y2, color) {
+  sc.strokeStyle = color; sc.fillStyle = color; sc.lineWidth = 3;
+  sc.beginPath(); sc.moveTo(x1, y1); sc.lineTo(x2, y2); sc.stroke();
+  const dir = Math.sign(y2 - y1);
+  sc.beginPath(); sc.moveTo(x2, y2 + dir*2); sc.lineTo(x2 - 5, y2 - dir*6); sc.lineTo(x2 + 5, y2 - dir*6); sc.closePath(); sc.fill();
+}
+
+function drawGraph() {
+  const W = graph.width, Hc = graph.height;
+  gc.clearRect(0, 0, W, Hc);
+  const L = 60, R = W - 20, T = 20, B = Hc - 50;
+  const tMax = Math.max(...state.balls.map(s => s.landTimePredicted), 1) * 1.05;
+  const vMax = Math.max(...state.balls.map(s => Math.min(s.vt, Math.sqrt(2*G*state.H))), 1) * 1.15;
+  const X = t => L + (R - L) * t / tMax, Y = v => B - (B - T) * v / vMax;
+  // axes + grid
+  gc.strokeStyle = "#dfe3ec"; gc.fillStyle = "#5d6577"; gc.font = "12px system-ui";
+  for (let i = 0; i <= 5; i++) {
+    const v = vMax * i / 5, y = Y(v);
+    gc.beginPath(); gc.moveTo(L, y); gc.lineTo(R, y); gc.stroke();
+    gc.textAlign = "right"; gc.fillText(v.toFixed(0), L - 6, y + 4);
+    const t = tMax * i / 5, x = X(t);
+    gc.textAlign = "center"; gc.fillText(t.toFixed(1), x, B + 16);
+  }
+  gc.strokeStyle = "#1d2433"; gc.beginPath(); gc.moveTo(L, T); gc.lineTo(L, B); gc.lineTo(R, B); gc.stroke();
+  gc.fillStyle = "#1d2433"; gc.textAlign = "center"; gc.fillText("time (s)", (L + R) / 2, B + 36);
+  gc.save(); gc.translate(16, (T + B) / 2); gc.rotate(-Math.PI/2); gc.fillText("speed (m/s)", 0, 0); gc.restore();
+  // no-air reference line
+  gc.setLineDash([6, 5]); gc.strokeStyle = "#999"; gc.lineWidth = 1.5;
+  const tFree = Math.sqrt(2 * state.H / G);
+  gc.beginPath(); gc.moveTo(X(0), Y(0)); gc.lineTo(X(Math.min(tFree, tMax)), Y(G * Math.min(tFree, tMax))); gc.stroke();
+  gc.setLineDash([]);
+  gc.fillStyle = "#777"; gc.textAlign = "left";
+  gc.fillText("no air (free fall)", X(Math.min(tFree, tMax) * 0.55) + 6, Y(G * Math.min(tFree, tMax) * 0.55));
+  // terminal velocity lines + curves
+  state.balls.forEach(s => {
+    const col = s.b.color === "#ffffff" || s.b.color === "#f2f2f2" || s.b.color === "#f7f1e1" ? "#888" : s.b.color;
+    if (isFinite(s.vt) && s.vt < vMax) {
+      gc.setLineDash([2, 4]); gc.strokeStyle = col; gc.lineWidth = 1;
+      gc.beginPath(); gc.moveTo(L, Y(s.vt)); gc.lineTo(R, Y(s.vt)); gc.stroke(); gc.setLineDash([]);
+    }
+    gc.strokeStyle = col; gc.lineWidth = 3;
+    gc.beginPath();
+    s.history.forEach(([t, v], i) => i ? gc.lineTo(X(t), Y(v)) : gc.moveTo(X(t), Y(v)));
+    gc.stroke();
+  });
+  // legend
+  gc.font = "12px system-ui"; gc.textAlign = "left";
+  state.balls.forEach((s, i) => {
+    const col = ["#ffffff","#f2f2f2","#f7f1e1"].includes(s.b.color) ? "#888" : s.b.color;
+    gc.fillStyle = col; gc.fillRect(L + 10, T + 6 + i*18, 14, 4);
+    gc.fillStyle = "#1d2433"; gc.fillText(s.b.name, L + 30, T + 12 + i*18);
+  });
+  gc.fillStyle = "#5d6577";
+  gc.fillText("dotted lines = terminal speed", L + 10, T + 12 + state.balls.length*18);
+}
+
+function drawTable() {
+  const rows = state.balls.map(s => {
+    const dr = dragForce(s.b, state.rho, s.landed ? 0 : s.v);
+    const pct = s.b.mass*G ? Math.round(100*dr/(s.b.mass*G)) : 0;
+    return `<tr>
+      <td><span class="swatch" style="display:inline-block;vertical-align:middle;background:${s.b.color};margin-right:6px"></span>${s.b.name}</td>
+      <td class="num">${fmtMass(s.b.mass)}</td>
+      <td class="num">${(s.b.d*100).toFixed(1)} cm</td>
+      <td class="num">${s.v.toFixed(1)} m/s</td>
+      <td class="num">${s.landed ? "—" : pct + "% of weight"}</td>
+      <td class="num">${isFinite(s.vt) ? s.vt.toFixed(1) + " m/s" : "none (no air)"}</td>
+      <td class="num">${s.landed ? `<span class="landed">${s.tLand.toFixed(2)} s ✓</span>` : "falling…"}</td>
+    </tr>`;
+  }).join("");
+  document.getElementById("dataRows").innerHTML = rows || `<tr><td colspan="7">Pick at least one ball.</td></tr>`;
+}
+
+reset();
+</script>
+</body>
+</html>
